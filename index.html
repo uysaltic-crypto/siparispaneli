@@ -275,14 +275,15 @@
           <option value="category-asc">Kategoriye göre</option>
         </select>
         <input type="text" id="stockLetters" placeholder="Baş harf: M, K" title="Adı bu harf(ler) veya kelime(ler)le başlayan ürünleri gösterir. Birden fazla için virgül veya boşluk kullan (örn. M, K)" style="width:110px;" oninput="stockSearchInput()">
-        <button class="ghost small" id="selModeBtn" onclick="toggleSelectMode()" title="Ürünleri işaretleyip toplu silmek için">Toplu sil</button>
+        <button class="ghost small" id="selModeBtn" onclick="toggleSelectMode()" title="Ürünleri işaretleyip toplu fiyat değiştirmek ya da silmek için">Ürün seç</button>
         <span id="selTools" style="display:none; align-items:center; gap:6px;">
           <button class="ghost small" onclick="selectAllVisible(true)" title="Filtreye uyan TÜM ürünleri seçer (ekranda görünmeyenler dahil)">Hepsini seç</button>
           <button class="ghost small" onclick="selectAllVisible(false)">Seçimi temizle</button>
           <span id="selCount" class="muted" style="font-size:12px;">0 seçili</span>
+          <button class="small" onclick="bulkPriceSelected()" title="Seçili ürünlerin fiyatını yüzde, tutar, sabit fiyat ya da başka platformu baz alarak değiştir">Seçilenlerin fiyatı</button>
           <button class="small" style="background:#c0392b;" onclick="bulkDeleteSelected()">Seçilenleri sil</button>
         </span>
-        <button class="ghost small" onclick="openBulkPrice()">Toplu fiyat</button>
+        <button class="ghost small" onclick="bulkPriceTop()" title="Ürün seçiliyse yalnızca onlara, seçili ürün yoksa tüm ürünlere uygular. Sabit fiyat için önce 'Ürün seç' ile ürünleri işaretle.">Toplu fiyat</button>
         <button class="ghost small" onclick="openBulkName()" title="Ürün adlarında bul-değiştir yap (örn. AKÇALİ → AKÇALI)">Toplu isim</button>
         <button class="ghost small" id="unmergeAllBtn" onclick="unmergeAllProducts()" title="Birleştirilmiş tüm ürünleri tek seferde ayırır">Tümünü ayır</button>
         <button class="ghost small" onclick="toggleAddForm()">+ Ürün</button>
@@ -1560,7 +1561,7 @@ function buildStockCard(p, activePlatforms) {
     card.dataset.code = p.code;
     card.innerHTML = `
       <div class="pcard-head">
-        ${selectMode ? `<input type="checkbox" class="pcard-sel" ${stockSel.has(p.code) ? 'checked' : ''} onmousedown="event.stopPropagation()" onchange="toggleSel('${p.code}', this.checked)" title="Toplu silme için seç" style="width:18px; height:18px; flex:none; cursor:pointer;">` : ''}
+        ${selectMode ? `<input type="checkbox" class="pcard-sel" ${stockSel.has(p.code) ? 'checked' : ''} onmousedown="event.stopPropagation()" onchange="toggleSel('${p.code}', this.checked)" title="Toplu fiyat/silme için seç" style="width:18px; height:18px; flex:none; cursor:pointer;">` : ''}
         <span class="pcard-drag-handle" title="Birleştirmek için sürükle">⠿</span>
         ${thumb}
         <div style="flex:1; min-width:260px;">
@@ -2184,7 +2185,7 @@ function toggleSelectMode() {
   selectMode = !selectMode;
   stockSel.clear();
   document.getElementById('selTools').style.display = selectMode ? 'inline-flex' : 'none';
-  document.getElementById('selModeBtn').textContent = selectMode ? 'Seçimi kapat' : 'Toplu sil';
+  document.getElementById('selModeBtn').textContent = selectMode ? 'Seçimi kapat' : 'Ürün seç';
   updateSelCount();
   renderStock(true);
 }
@@ -2197,6 +2198,14 @@ function selectAllVisible(on) {
     const card = cb.closest('.pcard');
     cb.checked = !!card && stockSel.has(card.dataset.code);
   });
+}
+function bulkPriceTop() {
+  // Seçili ürün varsa yalnız onlara (sabit fiyat dahil); yoksa tüm ürünlere (sabit fiyat kapalı).
+  if (selectMode && stockSel.size) openBulkPrice([...stockSel]); else openBulkPrice();
+}
+function bulkPriceSelected() {
+  if (!stockSel.size) { toast('Önce fiyatı değişecek ürünleri işaretle.'); return; }
+  openBulkPrice([...stockSel]);
 }
 async function bulkDeleteSelected() {
   const codes = [...stockSel];
@@ -2749,7 +2758,8 @@ async function bnUndo() {
 
 /* ---------------- Toplu fiyat değişikliği ---------------- */
 let bpPoll = null;
-let bpScope = null; // null = tüm ürünler (üstteki düğme) · ürün kodu = sadece o ürün (kart üzerindeki düğme)
+let bpScope = null; // null = tüm ürünler (üstteki düğme) · ürün kodu = sadece o ürün (kart düğmesi) · dizi = seçilen ürünler (Ürün seç → Seçilenlerin fiyatı)
+function bpCodes() { return bpScope ? (Array.isArray(bpScope) ? bpScope : [bpScope]) : undefined; }
 function bpModeHint() {
   const mode = document.getElementById('bpMode').value;
   const inp = document.getElementById('bpValue');
@@ -2790,15 +2800,21 @@ function bpBody(apply) {
     threshold: Number(String(document.getElementById('bpThr')?.value ?? '').replace(',', '.')),
     formula: document.getElementById('bpFormula')?.value || 'x',
     push: document.getElementById('bpPush').checked,
-    codes: bpScope ? [bpScope] : undefined,
+    codes: bpCodes(),
     apply
   };
 }
 async function openBulkPrice(code) {
   closeBulkPrice();
-  bpScope = typeof code === 'string' && code ? code : null;
-  const prod = bpScope ? state.products.find(x => x.code === bpScope) : null;
-  if (bpScope && !prod) { bpScope = null; toast('Ürün bulunamadı.'); return; }
+  if (Array.isArray(code)) {
+    const valid = new Set(state.products.map(x => x.code));
+    const list = code.filter(c => valid.has(c));
+    if (!list.length) { toast('Önce fiyatı değişecek ürünleri seç.'); return; }
+    bpScope = list;
+  } else bpScope = typeof code === 'string' && code ? code : null;
+  const multi = Array.isArray(bpScope);
+  const prod = bpScope && !multi ? state.products.find(x => x.code === bpScope) : null;
+  if (bpScope && !multi && !prod) { bpScope = null; toast('Ürün bulunamadı.'); return; }
   const fmt = (n) => Number(n).toLocaleString('tr-TR', { minimumFractionDigits: 2 });
   let pls = (state.platforms || []).filter(p => p.configured);
   const cur = {};
@@ -2818,7 +2834,7 @@ async function openBulkPrice(code) {
   wrap.className = 'cmodal-back'; wrap.id = 'bpModal';
   wrap.innerHTML = `
     <div class="cmodal" role="dialog" aria-modal="true">
-      <div class="cmodal-head"><span>${prod ? '[' + escAttr(prod.name) + '] Fiyat değişikliği' : 'Toplu fiyat değişikliği'}</span><button class="cmodal-x" onclick="closeBulkPrice()" title="Kapat">×</button></div>
+      <div class="cmodal-head"><span>${prod ? '[' + escAttr(prod.name) + '] Fiyat değişikliği' : multi ? bpScope.length + ' seçili ürün için fiyat değişikliği' : 'Toplu fiyat değişikliği'}</span><button class="cmodal-x" onclick="closeBulkPrice()" title="Kapat">×</button></div>
       <div class="cmodal-body">
         <div class="muted" style="margin-bottom:6px;">Hangi platformların fiyatı değişsin?</div>
         <label style="display:flex; align-items:center; gap:6px; margin-bottom:6px; cursor:pointer;"><input type="checkbox" ${checked} onchange="bpToggleAll(this.checked)"> <b>Hepsi</b></label>
@@ -2826,7 +2842,7 @@ async function openBulkPrice(code) {
           ${pls.map(p => `<label style="display:flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" class="bp-pl" value="${escAttr(p.id)}" ${checked} onchange="bpInvalidate()"> <span style="color:${p.color}; font-weight:600;">${escAttr(p.name)}</span>${prod ? ` <span class="muted">${cur[p.id].length ? cur[p.id].map(fmt).join(' / ') + ' ₺' : 'fiyat yok'}</span>` : ''}</label>`).join('')}
         </div>
         <div style="display:flex; gap:8px; margin-bottom:6px;">
-          <select id="bpMode" onchange="bpInvalidate(); bpModeHint()">${prod ? '<option value="fixed" selected>Sabit fiyat (₺)</option>' : ''}<option value="percent">Yüzde (%)</option><option value="amount">Tutar (₺)</option><option value="match">Platformu baz al (fiyat eşitle)</option></select>
+          <select id="bpMode" onchange="bpInvalidate(); bpModeHint()">${prod ? '<option value="fixed" selected>Sabit fiyat (₺)</option>' : ''}<option value="percent">Yüzde (%)</option><option value="amount">Tutar (₺)</option><option value="match">Platformu baz al (fiyat eşitle)</option>${multi ? '<option value="fixed">Sabit fiyat (₺) — hepsi aynı fiyat olur</option>' : ''}</select>
           <input type="text" id="bpValue" placeholder="${prod ? 'örn. 249.90' : 'örn. 10 (artır) veya -5 (indir)'}" style="flex:1; min-width:0;" oninput="bpInvalidate()">
         </div>
         <div id="bpMatch" style="display:none; margin-bottom:12px;">
@@ -2848,7 +2864,7 @@ async function openBulkPrice(code) {
         </div>
         <div class="muted" style="margin-bottom:12px;">${prod
           ? 'Artırmak için pozitif, indirmek için eksi değer yazın. <b>Sabit fiyat</b> seçilirse seçili platformların hepsi tam bu fiyata ayarlanır (fiyatı olmayanlara da yazılır). Trendyol\'da otomatik fiyatlandırması açıksa o platform atlanır; önce Rekabet Analizi\'nden kapatın.'
-          : 'Artırmak için pozitif, indirmek için eksi değer yazın. Fiyatı olmayan ürünler değişmez; Trendyol\'da otomatik fiyatlandırması açık ürünler atlanır.'}</div>
+          : (multi ? `Değişiklik yalnızca seçtiğin ${bpScope.length} ürüne uygulanır. ` : '<b>Sabit fiyat</b> için önce Stok sekmesinde <b>Ürün seç</b> ile ürünleri işaretleyip yeniden aç (tüm kataloğu tek fiyata çekme kazasını önlemek için burada kapalı). ') + 'Artırmak için pozitif, indirmek için eksi değer yazın. Fiyatı olmayan ürünler değişmez; Trendyol\'da otomatik fiyatlandırması açık ürünler atlanır.' + (multi ? ' <b>Sabit fiyat</b> seçersen seçili ürünlerin hepsi tam o fiyata ayarlanır.' : '')}</div>
         <label style="display:flex; align-items:center; gap:6px; margin-bottom:12px; cursor:pointer;"><input type="checkbox" id="bpPush"> Yeni fiyatları platformlara da gönder</label>
         <div id="bpPreview"></div>
         <div id="bpStatus" style="margin-top:10px;"></div>
@@ -2878,14 +2894,17 @@ async function bpRun(apply) {
   let r, d;
   try {
     if (apply) {
-      const pName = bpScope ? (state.products.find(x => x.code === bpScope)?.name || bpScope) : '';
+      const bpMulti = Array.isArray(bpScope);
+      const pName = bpScope && !bpMulti ? (state.products.find(x => x.code === bpScope)?.name || bpScope) : '';
+      const scGen = bpMulti ? `seçili ${bpScope.length} ürünün` : `"${pName}" ürününün`;
+      const scDat = bpMulti ? `seçili ${bpScope.length} ürüne` : `"${pName}" ürününe`;
       const txt = body.mode === 'fixed' ? '' : (body.mode === 'percent' ? (body.value > 0 ? '%' + body.value + ' artış' : '%' + Math.abs(body.value) + ' indirim') : (body.value > 0 ? body.value + ' ₺ artış' : Math.abs(body.value) + ' ₺ indirim'));
       const dirTxt = { lower: 'düşükse', higher: 'yüksekse', any: 'farklıysa' }[body.direction] || '';
       const what = body.mode === 'match'
-        ? `${names} platformlarında ${body.direction === 'all' ? (bpScope ? `\"${pName}\" ürününün` : 'tüm ürünlerin') : `fiyatı ${platformMeta(body.base).name} fiyatından ${body.threshold.toLocaleString('tr-TR')} ₺ veya daha fazla ${dirTxt} olan ${bpScope ? `\"${pName}\" ürününün` : 'ürünlerin'}`} fiyatı, ${platformMeta(body.base).name} fiyatından \"${body.formula}\" formülüyle (x = ${platformMeta(body.base).name} fiyatı) hesaplanıp değiştirilecek`
+        ? `${names} platformlarında ${body.direction === 'all' ? (bpScope ? scGen : 'tüm ürünlerin') : `fiyatı ${platformMeta(body.base).name} fiyatından ${body.threshold.toLocaleString('tr-TR')} ₺ veya daha fazla ${dirTxt} olan ${bpScope ? scGen.replace(/ürünün$/, 'ürünlerin') : 'ürünlerin'}`} fiyatı, ${platformMeta(body.base).name} fiyatından \"${body.formula}\" formülüyle (x = ${platformMeta(body.base).name} fiyatı) hesaplanıp değiştirilecek`
         : body.mode === 'fixed'
-        ? `${names} platformlarında "${pName}" ürününün fiyatı ${body.value.toLocaleString('tr-TR', { minimumFractionDigits: 2 })} ₺ olarak sabitlenecek`
-        : bpScope ? `${names} platformlarında "${pName}" ürününe ${txt} uygulanacak` : `${names} platformlarındaki tüm ürünlere ${txt} uygulanacak`;
+        ? `${names} platformlarında ${scGen} fiyatı ${body.value.toLocaleString('tr-TR', { minimumFractionDigits: 2 })} ₺ olarak sabitlenecek`
+        : bpScope ? `${names} platformlarında ${scDat} ${txt} uygulanacak` : `${names} platformlarındaki tüm ürünlere ${txt} uygulanacak`;
       if (!confirm(`${what}${body.push ? ' ve platformlara gönderilecek' : ''}. Devam edilsin mi?`)) return;
     }
     r = await fetch('/api/prices/bulk', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -2917,7 +2936,8 @@ async function bpRefreshStatus() {
     const d = await r.json();
     const undo = document.getElementById('bpUndo');
     // Tek ürün penceresinde geri al düğmesi sadece o ürünün son işlemi için görünür.
-    const lastMatches = d.last && (!bpScope || (d.last.codes || []).includes(bpScope));
+    const lc = (d.last && d.last.codes) || [];
+    const lastMatches = d.last && (!bpScope || (Array.isArray(bpScope) ? lc.length === bpScope.length && bpScope.every(c => lc.includes(c)) : lc.includes(bpScope)));
     if (undo) undo.style.display = lastMatches && !d.job.running ? '' : 'none';
     if (undo && d.last) undo.title = `${d.last.codes ? 'Tek ürün' : 'Tüm ürünler'} · ${d.last.count} fiyat — ${new Date(d.last.time).toLocaleString('tr-TR')}`;
     const st = document.getElementById('bpStatus');
