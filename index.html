@@ -419,6 +419,13 @@
             <button class="ghost small" onclick="tnBulkSelectAll(false)">Seçimi temizle</button>
             <span class="muted" id="tnBulkCount" style="font-size:12px;"></span>
           </div>
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:8px;">
+            <button class="ghost small" id="tnBulkImgBtn" onclick="document.getElementById('tnBulkFiles').click()">📁 Bilgisayardan toplu resim yükle</button>
+            <span class="muted" style="font-size:12px;">Dosya adı ürün kodu olmalı (ör. KOD123.jpg). Tek ürün için satırdaki "Resim seç" düğmesini kullan.</span>
+            <input type="file" id="tnBulkFiles" accept="image/*" multiple style="display:none" onchange="tnBulkFilesPicked(this)">
+            <input type="file" id="tnBulkOneFile" accept="image/*" style="display:none" onchange="tnBulkOnePicked(this)">
+          </div>
+          <div id="tnBulkImgInfo" style="font-size:12px; margin-bottom:8px; max-height:140px; overflow:auto;"></div>
           <div id="tnBulkList" style="max-height:260px; overflow:auto; border:1px solid var(--border); border-radius:8px; padding:4px 8px;"></div>
         </div>
       </div>
@@ -3874,7 +3881,7 @@ function tnBulkRender() {
   if (!box) return;
   box.innerHTML = list.slice(0, 300).map(p => {
     const noImg = !tnBulkImg(p), noPrice = !tnBulkPrice(p, 'ty');
-    return `<label style="display:flex; gap:8px; align-items:center; padding:3px 0; cursor:pointer; font-size:12px;"><input type="checkbox" ${b.sel.has(p.code) ? 'checked' : ''} onchange="tnBulkToggleOne('${escAttr(p.code)}', this.checked)"> <span style="flex:1;">${escHtml(p.name || '')} <span class="muted" style="font-family:monospace;">${escHtml(p.code)}</span></span><span style="min-width:62px; text-align:right; font-weight:600; ${(Number(p.centralStock) || 0) > 0 ? '' : 'color:var(--danger);'}">stok: ${Number(p.centralStock) || 0}</span>${noImg ? '<span class="muted" style="color:var(--danger);">görsel yok</span>' : ''}${noPrice ? '<span class="muted" style="color:var(--danger);">fiyat yok</span>' : ''}</label>`;
+    return `<div style="display:flex; gap:8px; align-items:center;"><label style="flex:1; display:flex; gap:8px; align-items:center; padding:3px 0; cursor:pointer; font-size:12px;"><input type="checkbox" ${b.sel.has(p.code) ? 'checked' : ''} onchange="tnBulkToggleOne('${escAttr(p.code)}', this.checked)"> <span style="flex:1;">${escHtml(p.name || '')} <span class="muted" style="font-family:monospace;">${escHtml(p.code)}</span></span><span style="min-width:62px; text-align:right; font-weight:600; ${(Number(p.centralStock) || 0) > 0 ? '' : 'color:var(--danger);'}">stok: ${Number(p.centralStock) || 0}</span>${noImg ? '<span class="muted" style="color:var(--danger);">görsel yok</span>' : ''}${noPrice ? '<span class="muted" style="color:var(--danger);">fiyat yok</span>' : ''}</label>${p.image ? `<img src="${escAttr(p.image)}" alt="" style="width:28px; height:28px; object-fit:cover; border-radius:4px;">` : ''}<button type="button" class="ghost small" onclick="tnBulkPickOne('${escAttr(p.code)}')">${p.image ? 'Resmi değiştir' : 'Resim seç'}</button></div>`;
   }).join('') + (list.length > 300 ? `<div class="muted" style="padding:6px 0;">… ilk 300 gösteriliyor (${list.length} uygun). "Listelenenlerin hepsini seç" tüm ${list.length} ürünü seçer; aramayla daraltabilirsin.</div>` : '') || '<div class="muted" style="padding:8px 0;">Uygun ürün yok.</div>';
   tnBulkCount(list.length);
   tnBulkUpdateBtn();
@@ -3889,8 +3896,87 @@ function tnBulkSelectAll(on) {
   if (!on) b.sel.clear(); else tnBulkCandidates().forEach(p => b.sel.add(p.code));
   tnBulkRender();
 }
+// Bilgisayardan seçilen resmi panele kaydeder. Önce 1200px dener, sunucu kabul etmezse 600px ile tekrarlar.
+async function tnBulkUpload(code, file) {
+  if (!/^image\//.test(file.type)) throw new Error('resim dosyası değil');
+  let err;
+  for (const side of [1200, 600]) {
+    const dataUrl = await imgShrink(file, side);
+    const r = await fetch('/api/products/' + encodeURIComponent(code) + '/image', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dataUrl }) });
+    const d = await r.json().catch(() => ({}));
+    if (r.ok && d.ok) { applyProductUpdates([d.product]); return; }
+    err = new Error(d.error || `Resim kaydedilemedi (${r.status}).`);
+    if (r.status === 401 || r.status === 403 || r.status === 404) break;
+  }
+  throw err;
+}
+// jobs: [{ code, file }] — sırayla yükler; yüklenen ürün otomatik seçilir.
+async function tnBulkUploadJobs(jobs, notes) {
+  const b = tnBulkState();
+  if (b.uploading) { toast('Resim yüklemesi sürüyor, bitmesini bekle.'); return; }
+  b.uploading = true;
+  const info = document.getElementById('tnBulkImgInfo');
+  const send = document.getElementById('tnSend');
+  if (send) send.disabled = true;
+  let ok = 0, fail = 0;
+  try {
+    for (let i = 0; i < jobs.length; i++) {
+      const { code, file } = jobs[i];
+      info.textContent = `Resim yükleniyor: ${i + 1} / ${jobs.length}`;
+      try { await tnBulkUpload(code, file); b.sel.add(code); ok++; }
+      catch (e) { fail++; notes.push(`${file.name}: HATA — ${e.message}`); }
+    }
+  } finally {
+    b.uploading = false;
+    if (send) send.disabled = false;
+    tnBulkRender();
+  }
+  info.innerHTML = `<b>${ok}</b> resim yüklendi` + (fail ? ` · <b>${fail}</b> hatalı` : '') + (notes.length ? '<div class="muted" style="margin-top:4px;">' + notes.map(escHtml).join('<br>') + '</div>' : '');
+}
+// Dosya adı → ürün kodu. Önce birebir; olmazsa sondaki sıra eki (_1, -2, " (3)") atılarak denenir.
+function tnBulkMatch(files) {
+  const norm = v => String(v).trim().normalize('NFC').toLocaleLowerCase('tr');
+  const byCode = new Map(state.products.filter(p => !p.mergedInto).map(p => [norm(p.code), p.code]));
+  const found = new Map(), notes = [];
+  const items = [...files].sort((x, y) => x.name.localeCompare(y.name, 'tr', { numeric: true })).map(file => {
+    const stem = file.name.replace(/\.[^.]+$/, '');
+    const exact = byCode.get(norm(stem));
+    return { file, exact, code: exact || byCode.get(norm(stem.replace(/(\s*\(\d+\)|[_-]\d{1,2})$/, ''))) };
+  });
+  // Birebir eşleşen dosya, sıra ekli olandan önceliklidir.
+  items.sort((x, y) => (y.exact ? 1 : 0) - (x.exact ? 1 : 0));
+  for (const { file, code } of items) {
+    if (!code) notes.push(`${file.name}: eşleşen ürün kodu yok`);
+    else if (found.has(code)) notes.push(`${file.name}: atlandı — ${code} için ${found.get(code).name} kullanılıyor (ürün başına tek resim)`);
+    else found.set(code, file);
+  }
+  return { jobs: [...found].map(([code, file]) => ({ code, file })), notes };
+}
+async function tnBulkFilesPicked(input) {
+  const files = [...input.files];
+  input.value = '';
+  if (!files.length) return;
+  const { jobs, notes } = tnBulkMatch(files);
+  if (!jobs.length) {
+    document.getElementById('tnBulkImgInfo').innerHTML = 'Hiçbir dosya ürün koduyla eşleşmedi.<div class="muted">' + notes.map(escHtml).join('<br>') + '</div>';
+    return;
+  }
+  if (!confirm(`${jobs.length} ürünün panel resmi yüklenecek (varsa mevcut resmin yerine geçer). Devam edilsin mi?`)) return;
+  await tnBulkUploadJobs(jobs, notes);
+}
+function tnBulkPickOne(code) {
+  tnBulkState().pickCode = code;
+  document.getElementById('tnBulkOneFile').click();
+}
+async function tnBulkOnePicked(input) {
+  const file = input.files[0], code = tnBulkState().pickCode;
+  input.value = '';
+  if (file && code) await tnBulkUploadJobs([{ code, file }], []);
+}
+
 async function tnBulkRun(base, wants, coll, names) {
   const b = tnBulkState();
+  if (b.uploading) { tnMsg('Resim yüklemesi bitmeden gönderemezsin.'); return; }
   const prods = [...b.sel].map(c => state.products.find(x => x.code === c)).filter(Boolean);
   if (!prods.length) { tnMsg('Önce listeden ürünleri seç.'); return; }
   if (prods.length > 200) { tnMsg('Tek seferde en fazla 200 ürün gönder.'); return; }
