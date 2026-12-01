@@ -3332,6 +3332,14 @@ function reconRender(zero) {
   const q = reconCur.q.trim().toLocaleLowerCase('tr');
   const items = q ? L.items.filter(x => (x.name + ' ' + x.sku + ' ' + (x.code || '')).toLocaleLowerCase('tr').includes(q)) : L.items;
   const isOP = reconCur.tab === 'onlyPlatform';
+  // 100'lü gruplar: ekrandaki (aramaya uyan) listenin sırasına göre.
+  let groups = '';
+  for (let i = 0; i < items.length; i += 100) {
+    const g = items.slice(i, i + 100);
+    const on = reconCur.sel.size === new Set(g.map(x => x.sku)).size && g.every(x => reconCur.sel.has(x.sku));
+    groups += `<option value="${i}" ${on ? 'selected' : ''}>${i + 1}–${i + g.length} arası (${g.length} ürün)</option>`;
+  }
+  const groupSel = `<select onchange="reconSelGroup(this.value)" ${items.length ? '' : 'disabled'} title="Listeden 100 ürünlük bir grup seçer; önceki seçim kaldırılır" style="background:var(--surface2); border:1px solid var(--border); border-radius:6px; padding:5px 8px; color:var(--text); font-size:12px;"><option value="">100'lü seç…</option>${groups}</select>`;
   let head, rowFn;
   if (isOP) {
     head = '<th></th><th>SKU/Barkod</th><th>Ad</th><th>Platform stok</th><th>Fiyat</th>';
@@ -3349,7 +3357,7 @@ function reconRender(zero) {
   const zline = zero && (zero.running || zero.finishedAt)
       ? `<span class="muted">${escHtml(zero.label || 'Sıfırlama')}: ${zero.done}/${zero.total}${zero.running ? (zero.phase === 'verifying' ? ' gönderildi, platformda doğrulanıyor (≈1 dk)…' : ' sürüyor…') : ' bitti'}${zero.still ? (zero.still.length ? ' — <b style="color:var(--danger)">' + zero.still.length + ' ürün platformda HÂLÂ farklı</b> (ör. ' + escHtml(zero.still.slice(0, 3).map(f => f.sku + ': panel ' + f.panel + ' / platform ' + f.platform).join('; ')) + ')' : ' — <b style="color:var(--ok)">hepsi doğrulandı ✓</b>') : ''}${zero.notes && zero.notes.length ? ' — ' + escHtml(zero.notes.join(' | ')) : ''}${zero.verifyError ? ' — doğrulanamadı: ' + escHtml(zero.verifyError) : ''}${zero.failed && zero.failed.length ? ' — ' + zero.failed.length + ' hata: ' + escHtml(zero.failed.slice(0, 3).map(f => f.sku + ' (' + f.message + ')').join('; ')) : ''}</span>` : '';
   const busy = !!(zero && zero.running);
-  const selBar = `<button class="ghost small" onclick="reconSelAll(true)">Görünenlerin hepsini seç</button> <button class="ghost small" onclick="reconSelAll(false)">Seçimi temizle</button>`;
+  const selBar = `<button class="ghost small" onclick="reconSelAll(true)">Görünenlerin hepsini seç</button> <button class="ghost small" onclick="reconSelAll(false)">Seçimi temizle</button> ${groupSel}`;
   if (reconCur.tab === 'stockDiff') {
     actions = `<div class="toolbar" style="gap:8px; margin:8px 0; align-items:center; flex-wrap:wrap;">${selBar}
       <button class="small" ${n && !busy ? '' : 'disabled'} onclick="reconFix('stock')" title="Seçili ürünlerin panel stoğunu platforma gönderir">Panel stoğunu platforma gönder (${n})</button>${zline}</div>`;
@@ -3361,6 +3369,7 @@ function reconRender(zero) {
     actions = `<div class="toolbar" style="gap:8px; margin:8px 0; align-items:center; flex-wrap:wrap;">
       <button class="ghost small" onclick="reconSelAll(true)">Görünenlerin hepsini seç</button>
       <button class="ghost small" onclick="reconSelAll(false)">Seçimi temizle</button>
+      ${groupSel}
       <button class="small" ${n ? '' : 'disabled'} onclick="reconImport()">Seçilenleri panele ekle (${n})</button>
       <button class="small" ${R.onlyPlatform.total ? '' : 'disabled'} onclick="reconImport(true)">Hepsini panele ekle (${R.onlyPlatform.total})</button>
       <button class="small" style="background:var(--danger); color:#fff;" ${n && !(zero && zero.running) ? '' : 'disabled'} onclick="reconZero()" title="Seçili ürünlerin platformdaki stoğunu 0 yapar (satış durur). Canlı ilanları etkiler.">Platformda stoğu 0 yap (${n})</button>
@@ -3384,6 +3393,15 @@ function reconSelAll(on) {
   const q = reconCur.q.trim().toLocaleLowerCase('tr');
   L.filter(x => !q || (x.name + ' ' + x.sku).toLocaleLowerCase('tr').includes(q)).forEach(x => on ? reconCur.sel.add(x.sku) : reconCur.sel.delete(x.sku));
   if (!on && !q) reconCur.sel.clear();
+  reconCur._focusQ = false; reconRender(reconCur._zero);
+}
+
+function reconSelGroup(v) {
+  if (v === '') return;
+  const q = reconCur.q.trim().toLocaleLowerCase('tr');
+  const L = reconCur.report[reconCur.tab].items;
+  const items = q ? L.filter(x => (x.name + ' ' + x.sku + ' ' + (x.code || '')).toLocaleLowerCase('tr').includes(q)) : L;
+  reconCur.sel = new Set(items.slice(Number(v), Number(v) + 100).map(x => x.sku));
   reconCur._focusQ = false; reconRender(reconCur._zero);
 }
 
