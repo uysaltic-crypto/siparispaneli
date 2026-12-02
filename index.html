@@ -419,13 +419,6 @@
             <button class="ghost small" onclick="tnBulkSelectAll(false)">Seçimi temizle</button>
             <span class="muted" id="tnBulkCount" style="font-size:12px;"></span>
           </div>
-          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:8px;">
-            <button class="ghost small" id="tnBulkImgBtn" onclick="document.getElementById('tnBulkFiles').click()">📁 Bilgisayardan toplu resim yükle</button>
-            <span class="muted" style="font-size:12px;">Dosya adı ürün kodu olmalı (ör. KOD123.jpg). Tek ürün için satırdaki "Resim seç" düğmesini kullan.</span>
-            <input type="file" id="tnBulkFiles" accept="image/*" multiple style="display:none" onchange="tnBulkFilesPicked(this)">
-            <input type="file" id="tnBulkOneFile" accept="image/*" style="display:none" onchange="tnBulkOnePicked(this)">
-          </div>
-          <div id="tnBulkImgInfo" style="font-size:12px; margin-bottom:8px; max-height:140px; overflow:auto;"></div>
           <div id="tnBulkList" style="max-height:260px; overflow:auto; border:1px solid var(--border); border-radius:8px; padding:4px 8px;"></div>
         </div>
       </div>
@@ -2867,7 +2860,7 @@ async function openBulkPrice(code) {
           ${pls.map(p => `<label style="display:flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" class="bp-pl" value="${escAttr(p.id)}" ${checked} onchange="bpInvalidate()"> <span style="color:${p.color}; font-weight:600;">${escAttr(p.name)}</span>${prod ? ` <span class="muted">${cur[p.id].length ? cur[p.id].map(fmt).join(' / ') + ' ₺' : 'fiyat yok'}</span>` : ''}</label>`).join('')}
         </div>
         <div style="display:flex; gap:8px; margin-bottom:6px;">
-          <select id="bpMode" onchange="bpInvalidate(); bpModeHint()">${prod ? '<option value="fixed" selected>Sabit fiyat (₺)</option>' : ''}<option value="percent">Yüzde (%)</option><option value="amount">Tutar (₺)</option><option value="match">Platformu baz al (fiyat eşitle)</option>${multi ? '<option value="fixed">Sabit fiyat (₺) — hepsi aynı fiyat olur</option>' : ''}</select>
+          <select id="bpMode" onchange="bpInvalidate(); bpModeHint()">${prod ? '<option value="fixed" selected>Sabit fiyat (₺)</option>' : multi ? '<option value="fixed" selected>Sabit fiyat (₺) — seçili ürünlerin hepsi aynı fiyat olur</option>' : ''}<option value="percent">Yüzde (%)</option><option value="amount">Tutar (₺)</option><option value="match">Platformu baz al (fiyat eşitle)</option></select>
           <input type="text" id="bpValue" placeholder="${prod ? 'örn. 249.90' : 'örn. 10 (artır) veya -5 (indir)'}" style="flex:1; min-width:0;" oninput="bpInvalidate()">
         </div>
         <div id="bpMatch" style="display:none; margin-bottom:12px;">
@@ -2902,6 +2895,7 @@ async function openBulkPrice(code) {
       </div>
     </div>`;
   document.body.appendChild(wrap);
+  bpModeHint();
   bpRefreshStatus();
   document.getElementById('bpValue').focus();
 }
@@ -3332,14 +3326,6 @@ function reconRender(zero) {
   const q = reconCur.q.trim().toLocaleLowerCase('tr');
   const items = q ? L.items.filter(x => (x.name + ' ' + x.sku + ' ' + (x.code || '')).toLocaleLowerCase('tr').includes(q)) : L.items;
   const isOP = reconCur.tab === 'onlyPlatform';
-  // 100'lü gruplar: ekrandaki (aramaya uyan) listenin sırasına göre.
-  let groups = '';
-  for (let i = 0; i < items.length; i += 100) {
-    const g = items.slice(i, i + 100);
-    const on = reconCur.sel.size === new Set(g.map(x => x.sku)).size && g.every(x => reconCur.sel.has(x.sku));
-    groups += `<option value="${i}" ${on ? 'selected' : ''}>${i + 1}–${i + g.length} arası (${g.length} ürün)</option>`;
-  }
-  const groupSel = `<select onchange="reconSelGroup(this.value)" ${items.length ? '' : 'disabled'} title="Listeden 100 ürünlük bir grup seçer; önceki seçim kaldırılır" style="background:var(--surface2); border:1px solid var(--border); border-radius:6px; padding:5px 8px; color:var(--text); font-size:12px;"><option value="">100'lü seç…</option>${groups}</select>`;
   let head, rowFn;
   if (isOP) {
     head = '<th></th><th>SKU/Barkod</th><th>Ad</th><th>Platform stok</th><th>Fiyat</th>';
@@ -3357,7 +3343,7 @@ function reconRender(zero) {
   const zline = zero && (zero.running || zero.finishedAt)
       ? `<span class="muted">${escHtml(zero.label || 'Sıfırlama')}: ${zero.done}/${zero.total}${zero.running ? (zero.phase === 'verifying' ? ' gönderildi, platformda doğrulanıyor (≈1 dk)…' : ' sürüyor…') : ' bitti'}${zero.still ? (zero.still.length ? ' — <b style="color:var(--danger)">' + zero.still.length + ' ürün platformda HÂLÂ farklı</b> (ör. ' + escHtml(zero.still.slice(0, 3).map(f => f.sku + ': panel ' + f.panel + ' / platform ' + f.platform).join('; ')) + ')' : ' — <b style="color:var(--ok)">hepsi doğrulandı ✓</b>') : ''}${zero.notes && zero.notes.length ? ' — ' + escHtml(zero.notes.join(' | ')) : ''}${zero.verifyError ? ' — doğrulanamadı: ' + escHtml(zero.verifyError) : ''}${zero.failed && zero.failed.length ? ' — ' + zero.failed.length + ' hata: ' + escHtml(zero.failed.slice(0, 3).map(f => f.sku + ' (' + f.message + ')').join('; ')) : ''}</span>` : '';
   const busy = !!(zero && zero.running);
-  const selBar = `<button class="ghost small" onclick="reconSelAll(true)">Görünenlerin hepsini seç</button> <button class="ghost small" onclick="reconSelAll(false)">Seçimi temizle</button> ${groupSel}`;
+  const selBar = `<button class="ghost small" onclick="reconSelAll(true)">Görünenlerin hepsini seç</button> <button class="ghost small" onclick="reconSelAll(false)">Seçimi temizle</button>`;
   if (reconCur.tab === 'stockDiff') {
     actions = `<div class="toolbar" style="gap:8px; margin:8px 0; align-items:center; flex-wrap:wrap;">${selBar}
       <button class="small" ${n && !busy ? '' : 'disabled'} onclick="reconFix('stock')" title="Seçili ürünlerin panel stoğunu platforma gönderir">Panel stoğunu platforma gönder (${n})</button>${zline}</div>`;
@@ -3369,7 +3355,6 @@ function reconRender(zero) {
     actions = `<div class="toolbar" style="gap:8px; margin:8px 0; align-items:center; flex-wrap:wrap;">
       <button class="ghost small" onclick="reconSelAll(true)">Görünenlerin hepsini seç</button>
       <button class="ghost small" onclick="reconSelAll(false)">Seçimi temizle</button>
-      ${groupSel}
       <button class="small" ${n ? '' : 'disabled'} onclick="reconImport()">Seçilenleri panele ekle (${n})</button>
       <button class="small" ${R.onlyPlatform.total ? '' : 'disabled'} onclick="reconImport(true)">Hepsini panele ekle (${R.onlyPlatform.total})</button>
       <button class="small" style="background:var(--danger); color:#fff;" ${n && !(zero && zero.running) ? '' : 'disabled'} onclick="reconZero()" title="Seçili ürünlerin platformdaki stoğunu 0 yapar (satış durur). Canlı ilanları etkiler.">Platformda stoğu 0 yap (${n})</button>
@@ -3393,15 +3378,6 @@ function reconSelAll(on) {
   const q = reconCur.q.trim().toLocaleLowerCase('tr');
   L.filter(x => !q || (x.name + ' ' + x.sku).toLocaleLowerCase('tr').includes(q)).forEach(x => on ? reconCur.sel.add(x.sku) : reconCur.sel.delete(x.sku));
   if (!on && !q) reconCur.sel.clear();
-  reconCur._focusQ = false; reconRender(reconCur._zero);
-}
-
-function reconSelGroup(v) {
-  if (v === '') return;
-  const q = reconCur.q.trim().toLocaleLowerCase('tr');
-  const L = reconCur.report[reconCur.tab].items;
-  const items = q ? L.filter(x => (x.name + ' ' + x.sku + ' ' + (x.code || '')).toLocaleLowerCase('tr').includes(q)) : L;
-  reconCur.sel = new Set(items.slice(Number(v), Number(v) + 100).map(x => x.sku));
   reconCur._focusQ = false; reconRender(reconCur._zero);
 }
 
@@ -3899,7 +3875,7 @@ function tnBulkRender() {
   if (!box) return;
   box.innerHTML = list.slice(0, 300).map(p => {
     const noImg = !tnBulkImg(p), noPrice = !tnBulkPrice(p, 'ty');
-    return `<div style="display:flex; gap:8px; align-items:center;"><label style="flex:1; display:flex; gap:8px; align-items:center; padding:3px 0; cursor:pointer; font-size:12px;"><input type="checkbox" ${b.sel.has(p.code) ? 'checked' : ''} onchange="tnBulkToggleOne('${escAttr(p.code)}', this.checked)"> <span style="flex:1;">${escHtml(p.name || '')} <span class="muted" style="font-family:monospace;">${escHtml(p.code)}</span></span><span style="min-width:62px; text-align:right; font-weight:600; ${(Number(p.centralStock) || 0) > 0 ? '' : 'color:var(--danger);'}">stok: ${Number(p.centralStock) || 0}</span>${noImg ? '<span class="muted" style="color:var(--danger);">görsel yok</span>' : ''}${noPrice ? '<span class="muted" style="color:var(--danger);">fiyat yok</span>' : ''}</label>${p.image ? `<img src="${escAttr(p.image)}" alt="" style="width:28px; height:28px; object-fit:cover; border-radius:4px;">` : ''}<button type="button" class="ghost small" onclick="tnBulkPickOne('${escAttr(p.code)}')">${p.image ? 'Resmi değiştir' : 'Resim seç'}</button></div>`;
+    return `<label style="display:flex; gap:8px; align-items:center; padding:3px 0; cursor:pointer; font-size:12px;"><input type="checkbox" ${b.sel.has(p.code) ? 'checked' : ''} onchange="tnBulkToggleOne('${escAttr(p.code)}', this.checked)"> <span style="flex:1;">${escHtml(p.name || '')} <span class="muted" style="font-family:monospace;">${escHtml(p.code)}</span></span><span style="min-width:62px; text-align:right; font-weight:600; ${(Number(p.centralStock) || 0) > 0 ? '' : 'color:var(--danger);'}">stok: ${Number(p.centralStock) || 0}</span>${noImg ? '<span class="muted" style="color:var(--danger);">görsel yok</span>' : ''}${noPrice ? '<span class="muted" style="color:var(--danger);">fiyat yok</span>' : ''}</label>`;
   }).join('') + (list.length > 300 ? `<div class="muted" style="padding:6px 0;">… ilk 300 gösteriliyor (${list.length} uygun). "Listelenenlerin hepsini seç" tüm ${list.length} ürünü seçer; aramayla daraltabilirsin.</div>` : '') || '<div class="muted" style="padding:8px 0;">Uygun ürün yok.</div>';
   tnBulkCount(list.length);
   tnBulkUpdateBtn();
@@ -3914,87 +3890,8 @@ function tnBulkSelectAll(on) {
   if (!on) b.sel.clear(); else tnBulkCandidates().forEach(p => b.sel.add(p.code));
   tnBulkRender();
 }
-// Bilgisayardan seçilen resmi panele kaydeder. Önce 1200px dener, sunucu kabul etmezse 600px ile tekrarlar.
-async function tnBulkUpload(code, file) {
-  if (!/^image\//.test(file.type)) throw new Error('resim dosyası değil');
-  let err;
-  for (const side of [1200, 600]) {
-    const dataUrl = await imgShrink(file, side);
-    const r = await fetch('/api/products/' + encodeURIComponent(code) + '/image', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dataUrl }) });
-    const d = await r.json().catch(() => ({}));
-    if (r.ok && d.ok) { applyProductUpdates([d.product]); return; }
-    err = new Error(d.error || `Resim kaydedilemedi (${r.status}).`);
-    if (r.status === 401 || r.status === 403 || r.status === 404) break;
-  }
-  throw err;
-}
-// jobs: [{ code, file }] — sırayla yükler; yüklenen ürün otomatik seçilir.
-async function tnBulkUploadJobs(jobs, notes) {
-  const b = tnBulkState();
-  if (b.uploading) { toast('Resim yüklemesi sürüyor, bitmesini bekle.'); return; }
-  b.uploading = true;
-  const info = document.getElementById('tnBulkImgInfo');
-  const send = document.getElementById('tnSend');
-  if (send) send.disabled = true;
-  let ok = 0, fail = 0;
-  try {
-    for (let i = 0; i < jobs.length; i++) {
-      const { code, file } = jobs[i];
-      info.textContent = `Resim yükleniyor: ${i + 1} / ${jobs.length}`;
-      try { await tnBulkUpload(code, file); b.sel.add(code); ok++; }
-      catch (e) { fail++; notes.push(`${file.name}: HATA — ${e.message}`); }
-    }
-  } finally {
-    b.uploading = false;
-    if (send) send.disabled = false;
-    tnBulkRender();
-  }
-  info.innerHTML = `<b>${ok}</b> resim yüklendi` + (fail ? ` · <b>${fail}</b> hatalı` : '') + (notes.length ? '<div class="muted" style="margin-top:4px;">' + notes.map(escHtml).join('<br>') + '</div>' : '');
-}
-// Dosya adı → ürün kodu. Önce birebir; olmazsa sondaki sıra eki (_1, -2, " (3)") atılarak denenir.
-function tnBulkMatch(files) {
-  const norm = v => String(v).trim().normalize('NFC').toLocaleLowerCase('tr');
-  const byCode = new Map(state.products.filter(p => !p.mergedInto).map(p => [norm(p.code), p.code]));
-  const found = new Map(), notes = [];
-  const items = [...files].sort((x, y) => x.name.localeCompare(y.name, 'tr', { numeric: true })).map(file => {
-    const stem = file.name.replace(/\.[^.]+$/, '');
-    const exact = byCode.get(norm(stem));
-    return { file, exact, code: exact || byCode.get(norm(stem.replace(/(\s*\(\d+\)|[_-]\d{1,2})$/, ''))) };
-  });
-  // Birebir eşleşen dosya, sıra ekli olandan önceliklidir.
-  items.sort((x, y) => (y.exact ? 1 : 0) - (x.exact ? 1 : 0));
-  for (const { file, code } of items) {
-    if (!code) notes.push(`${file.name}: eşleşen ürün kodu yok`);
-    else if (found.has(code)) notes.push(`${file.name}: atlandı — ${code} için ${found.get(code).name} kullanılıyor (ürün başına tek resim)`);
-    else found.set(code, file);
-  }
-  return { jobs: [...found].map(([code, file]) => ({ code, file })), notes };
-}
-async function tnBulkFilesPicked(input) {
-  const files = [...input.files];
-  input.value = '';
-  if (!files.length) return;
-  const { jobs, notes } = tnBulkMatch(files);
-  if (!jobs.length) {
-    document.getElementById('tnBulkImgInfo').innerHTML = 'Hiçbir dosya ürün koduyla eşleşmedi.<div class="muted">' + notes.map(escHtml).join('<br>') + '</div>';
-    return;
-  }
-  if (!confirm(`${jobs.length} ürünün panel resmi yüklenecek (varsa mevcut resmin yerine geçer). Devam edilsin mi?`)) return;
-  await tnBulkUploadJobs(jobs, notes);
-}
-function tnBulkPickOne(code) {
-  tnBulkState().pickCode = code;
-  document.getElementById('tnBulkOneFile').click();
-}
-async function tnBulkOnePicked(input) {
-  const file = input.files[0], code = tnBulkState().pickCode;
-  input.value = '';
-  if (file && code) await tnBulkUploadJobs([{ code, file }], []);
-}
-
 async function tnBulkRun(base, wants, coll, names) {
   const b = tnBulkState();
-  if (b.uploading) { tnMsg('Resim yüklemesi bitmeden gönderemezsin.'); return; }
   const prods = [...b.sel].map(c => state.products.find(x => x.code === c)).filter(Boolean);
   if (!prods.length) { tnMsg('Önce listeden ürünleri seç.'); return; }
   if (prods.length > 200) { tnMsg('Tek seferde en fazla 200 ürün gönder.'); return; }
